@@ -769,6 +769,13 @@ protected:
             std::vector<std::unique_ptr<FOOTPRINT>> aDefinitions, const wxString& aBoardPath );
 
     /**
+     * JiCAD: download any JLC 3D model the board references but the project folder lacks (fresh
+     * clones, since JLC-PARTS/JLC.3dshapes is not version controlled), using each footprint's
+     * JLC_3DModel id.  Reports the outcome in the info bar.
+     */
+    void restoreMissingJlcModels();
+
+    /**
      * @brief Save a board object to a file
      *
      * @param aBoard The board object to save

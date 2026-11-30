@@ -62,6 +62,8 @@
 #include <pgm_base.h>
 #include <project/project_file.h>
 #include <project_pcb.h>
+#include <3d_cache/3d_cache.h>
+#include <jlc_model_restore.h>
 #include <project/project_local_settings.h>
 #include <project/net_settings.h>
 #include <io/common/plugin_common_choose_project.h>
@@ -949,6 +951,10 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
     wxLogTrace( traceAllegroPerf, wxT( "=== Post-load pipeline total: %.3f ms ===" ),
                 connectivityTimer.msecs() );
 
+    // JiCAD: JLC 3D models are not kept in version control, so a fresh clone references STEP
+    // files it does not have.  Fetch them again from each footprint's JLC_3DModel id.
+    restoreMissingJlcModels();
+
     // Refresh the 3D view, if any
     EDA_3D_VIEWER_FRAME* draw3DFrame = Get3DViewerFrame();
 
@@ -986,6 +992,51 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
         statusBar->AddWarningMessages( "load", loadReporter.GetMessages() );
 
     return true;
+}
+
+
+void PCB_EDIT_FRAME::restoreMissingJlcModels()
+{
+    JLC_MISSING_MODELS missing = FindMissingJlcModels( *GetBoard(), Prj() );
+
+    if( missing.empty() )
+        return;
+
+    JLC_MODEL_RESTORE_RESULT result;
+
+    {
+        WX_PROGRESS_REPORTER reporter( this, _( "Restore JLC 3D Models" ), 1, PR_CAN_ABORT );
+        result = RestoreJlcModels( missing, &reporter );
+    }
+
+    if( result.restored > 0 )
+    {
+        // Drop any cached "file not found" so the 3D viewer and STEP export pick the files up
+        if( S3D_CACHE* cache = PROJECT_PCB::Get3DCacheManager( &Prj() ) )
+            cache->FlushCache();
+    }
+
+    if( result.restored == (int) missing.size() )
+    {
+        m_infoBar->RemoveAllButtons();
+        m_infoBar->AddCloseButton();
+        m_infoBar->ShowMessageFor( wxString::Format( _( "Restored %d JLC 3D model(s) from EasyEDA." ),
+                                                     result.restored ),
+                                   8000, wxICON_INFORMATION );
+        return;
+    }
+
+    wxString msg = wxString::Format( _( "Restored %d of %d missing JLC 3D model(s)." ), result.restored,
+                                     (int) missing.size() );
+
+    if( result.cancelled )
+        msg += wxS( " " ) + _( "Download cancelled; reopen the board to try again." );
+    else if( !result.firstError.IsEmpty() )
+        msg += wxS( " " ) + result.firstError;
+
+    m_infoBar->RemoveAllButtons();
+    m_infoBar->AddCloseButton();
+    m_infoBar->ShowMessage( msg, wxICON_WARNING );
 }
 
 
