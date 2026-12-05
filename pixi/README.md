@@ -1,4 +1,4 @@
-# Building KiCad on macOS with Pixi
+# Building KiCad with Pixi (macOS arm64, Windows x64)
 
 A project-local, hash-locked development environment using [Pixi](https://pixi.sh) and conda-forge.
 Nothing is installed system-wide: packages go to `.pixi/`, the two dependencies conda-forge cannot
@@ -40,4 +40,36 @@ conda-forge's documented remedy for newer libc++ marking `<chrono>` time zone su
   under KiCad's bundle id (which could make Finder open projects with the dev build).
 - wxPython scripting is off (`KICAD_SCRIPTING_WXPYTHON=OFF`), as are i18n, QA tests and Sentry, to keep the first build small. Turn them on via extra flags.
 - The `git describe` warnings during configure are harmless on a shallow or fork checkout.
-- Only `osx-arm64` is declared in `pixi.toml` so far. Adding `linux-64` should be a matter of listing the platform and letting conda-forge supply wx/ngspice there directly.
+- `osx-arm64` and `win-64` are declared in `pixi.toml`. Adding `linux-64` should be a matter of listing the platform and letting conda-forge supply wx/ngspice there directly, as on Windows.
+
+## Windows
+
+Requires Visual Studio 2022 (any edition, or the Build Tools) with the *Desktop development with C++* workload;
+`vs2022_win-64` activates its MSVC inside the pixi environment. Run the commands from any shell (PowerShell, cmd, Git Bash):
+
+```
+pixi install          # conda-forge deps, including wxWidgets 3.3 and ngspice
+pixi run deps         # fetch the WebView2 SDK into .deps\webview2\ (one time, a few MB, hash-checked)
+pixi run configure    # pixi/configure.ps1: cmake -G Ninja with MSVC into build\
+pixi run build
+pixi run install      # build\install\
+pixi run app          # launch build\install\bin\kicad.exe
+```
+
+- Nothing has to be built from source: conda-forge's win-64 wxWidgets 3.3 is an MSVC DLL build, matching the
+  wxWidgets 3.3 that upstream KiCad's own Windows (vcpkg) builds use, and `ngspice-lib` provides `ngspice.dll`.
+- `pixi run deps` only downloads the Microsoft WebView2 SDK NuGet package (pinned version and SHA-256 in
+  `pixi/fetch_webview2.ps1`). conda-forge's wx uses the Edge webview backend but ships neither `WebView2.h`, which
+  `libs/kiplatform` needs at compile time, nor `WebView2Loader.dll`, which wx loads at runtime; `pixi/activate.bat`
+  puts the SDK's loader DLL on `PATH`.
+- protobuf is pinned to 5.29 on Windows. From 6.30 on, the type of protobuf's exported `fixed_address_empty_string`
+  depends on whether `std::string` is constexpr, which under MSVC depends on the C++ standard; conda-forge builds
+  protobuf as C++17 and KiCad builds as C++20, so `kiapi.dll` fails to link against newer versions.
+- The installed tree is not self-contained: the conda-forge DLLs stay in `.pixi\envs\default\Library\bin`, which is on
+  `PATH` inside the pixi environment. Launch with `pixi run app` (or from `pixi shell`).
+- ccache is macOS-only here; MSVC's default `/Zi` debug info doesn't cache.
+- The checkout path may contain spaces. Pixi's task shell splits unquoted variables, so keep `"$KICAD_BUILD_DIR"`
+  quoted in `pixi.toml` tasks. pkg-config is disabled on Windows (`PKG_CONFIG_EXECUTABLE=pkg-config-disabled` in
+  `pixi/configure.ps1`): conda's `.pc` files hold the prefix unquoted, so pkg-config splits it at the spaces, and
+  the find modules locate everything through `CMAKE_PREFIX_PATH` anyway. After moving the checkout, delete `build\`
+  and rerun `pixi run configure`: a CMake build tree can't be relocated.

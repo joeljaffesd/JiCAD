@@ -40,7 +40,7 @@ add_library(kicad_3d_model_previewer SHARED ${KICAD_3D_PREVIEW_HANDLER_FILES})
 
 find_library( OCC_OPENGL_LIBRARY TKOpenGl HINTS "${OCC_LIBRARY_DIR}" NO_DEFAULT_PATH REQUIRED )
 
-set_target_properties(kicad_3d_model_previewer PROPERTIES LINK_FLAGS "/DEF:${CMAKE_SOURCE_DIR}/utils/preview_handlers/kicad_3d_model_preview_handler/exports.def")
+set_target_properties(kicad_3d_model_previewer PROPERTIES LINK_FLAGS "/DEF:\"${CMAKE_SOURCE_DIR}/utils/preview_handlers/kicad_3d_model_preview_handler/exports.def\"")
 
 # The .rc pulls in the generated kicad_build_version.h, which only a full build happened to
 # produce first
