@@ -27,6 +27,7 @@
 #include <common.h>
 #include <confirm.h>
 #include <connection_graph.h>
+#include <properties/pg_cell_renderer.h>
 #include <properties/pg_editors.h>
 #include <properties/pg_properties.h>
 #include <properties/property_mgr.h>
@@ -42,6 +43,7 @@
 #include <sch_line.h>
 #include <sch_junction.h>
 #include <sch_field.h>
+#include <part_parameters.h>
 #include <pin_map.h>
 #include <template_fieldnames.h>
 #include <settings/color_settings.h>
@@ -51,6 +53,174 @@
 #include <tools/sch_selection_tool.h>
 #include <wildcards_and_files_ext.h>
 #include <wx_filename.h>
+
+#include <wx/renderer.h>
+#include <wx/settings.h>
+
+
+/**
+ * The "show on schematic" checkbox drawn at the start of the label of a row holding a symbol field:
+ * a part parameter, or any other field (Reference, Value, Footprint, LCSC, ...), as EasyEDA shows
+ * one against every attribute.  The label cell
+ * records where it drew the box, so a click there can be told apart from a click on the label.
+ */
+class PART_PARAM_SHOW_CHECK
+{
+public:
+    enum STATE
+    {
+        NO_VALUE,   ///< nothing to show: the parameter is empty
+        HIDDEN,
+        SHOWN,
+        MIXED       ///< shown on some of the selected symbols only
+    };
+
+    virtual ~PART_PARAM_SHOW_CHECK() = default;
+
+    STATE m_ShowState = NO_VALUE;
+    int   m_BoxLeft = 0;  ///< horizontal extent of the box in grid coordinates, set when drawn
+    int   m_BoxRight = -1;
+};
+
+
+class PART_PARAM_LABEL_RENDERER : public PG_CELL_RENDERER
+{
+public:
+    bool Render( wxDC& aDC, const wxRect& aRect, const wxPropertyGrid* aGrid, wxPGProperty* aProperty,
+                 int aColumn, int aItem, int aFlags ) const override
+    {
+        PART_PARAM_SHOW_CHECK* check = dynamic_cast<PART_PARAM_SHOW_CHECK*>( aProperty );
+
+        if( aColumn != 0 || !check )
+            return PG_CELL_RENDERER::Render( aDC, aRect, aGrid, aProperty, aColumn, aItem, aFlags );
+
+        wxWindow*    grid = const_cast<wxPropertyGrid*>( aGrid );
+        const wxSize box = wxRendererNative::Get().GetCheckBoxSize( grid );
+        const int    pad = aGrid->FromDIP( 3 );
+
+        wxRect labelRect = aRect;
+        labelRect.x += box.x + 2 * pad;
+        labelRect.width -= box.x + 2 * pad;
+
+        // Paint the strip the box sits in, which the label renderer below leaves alone
+        wxColour bg = ( aFlags & Selected ) ? aGrid->GetSelectionBackgroundColour()
+                                            : aProperty->GetCell( 0 ).GetBgCol();
+
+        if( !bg.IsOk() )
+            bg = aGrid->GetCellBackgroundColour();
+
+        aDC.SetPen( *wxTRANSPARENT_PEN );
+        aDC.SetBrush( wxBrush( bg ) );
+        aDC.DrawRectangle( aRect.x, aRect.y, labelRect.x - aRect.x, aRect.height );
+
+        bool ret = PG_CELL_RENDERER::Render( aDC, labelRect, aGrid, aProperty, aColumn, aItem, aFlags );
+
+        wxRect boxRect( aRect.x + pad, aRect.y + ( aRect.height - box.y ) / 2, box.x, box.y );
+
+        if( check->m_ShowState == PART_PARAM_SHOW_CHECK::NO_VALUE )
+        {
+            // Nothing to show.  The native renderer's disabled box is indistinguishable from an
+            // enabled one in some themes (Windows dark mode), so draw a dimmed box in the colours
+            // the grid uses for disabled text, which follow the theme.
+            wxColour fg = aGrid->GetCellDisabledTextColour();
+
+            if( !fg.IsOk() )
+                fg = wxSystemSettings::GetColour( wxSYS_COLOUR_GRAYTEXT );
+
+            const int    radius = aGrid->FromDIP( 2 );
+            const double mix = 0.25;
+            wxColour     fill( wxColour::AlphaBlend( fg.Red(), bg.Red(), mix ),
+                               wxColour::AlphaBlend( fg.Green(), bg.Green(), mix ),
+                               wxColour::AlphaBlend( fg.Blue(), bg.Blue(), mix ) );
+
+            aDC.SetPen( wxPen( fg, aGrid->FromDIP( 1 ) ) );
+            aDC.SetBrush( wxBrush( fill ) );
+            aDC.DrawRoundedRectangle( boxRect.Deflate( aGrid->FromDIP( 1 ) ), radius );
+        }
+        else
+        {
+            int flags = 0;
+
+            switch( check->m_ShowState )
+            {
+            case PART_PARAM_SHOW_CHECK::SHOWN: flags = wxCONTROL_CHECKED;      break;
+            case PART_PARAM_SHOW_CHECK::MIXED: flags = wxCONTROL_UNDETERMINED; break;
+            default:                                                           break;
+            }
+
+            wxRendererNative::Get().DrawCheckBox( grid, aDC, boxRect, flags );
+        }
+
+        check->m_BoxLeft = aRect.x;
+        check->m_BoxRight = boxRect.GetRight() + pad;
+
+        return ret;
+    }
+};
+
+
+static PART_PARAM_LABEL_RENDERER* partParamLabelRenderer()
+{
+    // wxPropertyGrid does not take ownership of renderers returned by GetCellRenderer()
+    static PART_PARAM_LABEL_RENDERER s_renderer;
+    return &s_renderer;
+}
+
+
+/// A free-text part parameter
+class PGPROPERTY_PART_PARAM_TEXT : public wxStringProperty, public PART_PARAM_SHOW_CHECK
+{
+public:
+    wxPGCellRenderer* GetCellRenderer( int aColumn ) const override
+    {
+        return aColumn == 0 ? partParamLabelRenderer() : wxStringProperty::GetCellRenderer( aColumn );
+    }
+};
+
+
+/// Any other symbol field, edited as a plain string row is
+class PGPROPERTY_FIELD_STRING : public PGPROPERTY_STRING, public PART_PARAM_SHOW_CHECK
+{
+public:
+    wxPGCellRenderer* GetCellRenderer( int aColumn ) const override
+    {
+        return aColumn == 0 ? partParamLabelRenderer() : PGPROPERTY_STRING::GetCellRenderer( aColumn );
+    }
+};
+
+
+/// The field \a aRowName stands for on \a aSymbol: a part parameter's field, or the field so named
+static SCH_FIELD* fieldForRow( SCH_SYMBOL& aSymbol, const PROPERTY_BASE* aProperty, const wxString& aRowName )
+{
+    if( const PART_PARAM_DEF* param = GetPartParamDef( aProperty ) )
+        return FindPartParamField( aSymbol, *param );
+
+    if( SCH_FIELD* field = aSymbol.GetField( aRowName ) )
+        return field;
+
+    return aSymbol.FindFieldCaseInsensitive( aRowName );
+}
+
+
+/**
+ * A part parameter with suggested values; other text can still be typed.  A string property with a
+ * combo box rather than a wxEditEnumProperty, which turns typed text matching one of the choices into
+ * that choice's index ("1%" would be stored as "5").
+ */
+class PGPROPERTY_PART_PARAM_CHOICE : public wxStringProperty, public PART_PARAM_SHOW_CHECK
+{
+public:
+    PGPROPERTY_PART_PARAM_CHOICE( const wxPGChoices& aChoices )
+    {
+        SetChoices( aChoices );
+        SetEditor( wxPGEditor_ComboBox );
+    }
+
+    wxPGCellRenderer* GetCellRenderer( int aColumn ) const override
+    {
+        return aColumn == 0 ? partParamLabelRenderer() : wxStringProperty::GetCellRenderer( aColumn );
+    }
+};
 
 
 bool SCH_PROPERTIES_PANEL::m_selContainsJunctions;
@@ -89,6 +259,10 @@ SCH_PROPERTIES_PANEL::SCH_PROPERTIES_PANEL( wxWindow* aParent, SCH_BASE_FRAME* a
                 return m_frame->IsType( FRAME_SCH ) && getSinglePinMappedSymbol() != nullptr;
             },
             /* aForceCategory */ true );
+
+    // A click on a part parameter's checkbox shows or hides the parameter on the schematic.  Bound
+    // dynamically, so it runs before the grid's own handling of the click.
+    m_grid->Bind( wxEVT_LEFT_DOWN, &SCH_PROPERTIES_PANEL::onGridLeftDown, this );
 
     m_propMgr.Rebuild();
     bool found = false;
@@ -311,6 +485,104 @@ void SCH_PROPERTIES_PANEL::rebuildProperties( const SELECTION& aSelection )
     }
 
     PROPERTIES_PANEL::rebuildProperties( aSelection );
+
+    updatePartParamChecks( aSelection );
+}
+
+
+void SCH_PROPERTIES_PANEL::updatePartParamChecks( const SELECTION& aSelection )
+{
+    for( wxPropertyGridIterator it = m_grid->GetIterator(); !it.AtEnd(); it.Next() )
+    {
+        PART_PARAM_SHOW_CHECK* check = dynamic_cast<PART_PARAM_SHOW_CHECK*>( it.GetProperty() );
+
+        if( !check )
+            continue;
+
+        bool anyShown = false;
+        bool anyHidden = false;
+
+        for( EDA_ITEM* item : aSelection )
+        {
+            if( item->Type() != SCH_SYMBOL_T )
+                continue;
+
+            SCH_SYMBOL*      symbol = static_cast<SCH_SYMBOL*>( item );
+            const wxString   name = it.GetProperty()->GetName();
+            const SCH_FIELD* field = fieldForRow( *symbol, m_propMgr.GetProperty( symbol, name ), name );
+
+            if( !field || field->GetText().IsEmpty() )
+                continue;
+
+            ( field->IsVisible() ? anyShown : anyHidden ) = true;
+        }
+
+        PART_PARAM_SHOW_CHECK::STATE state = anyShown && anyHidden ? PART_PARAM_SHOW_CHECK::MIXED
+                                             : anyShown            ? PART_PARAM_SHOW_CHECK::SHOWN
+                                             : anyHidden           ? PART_PARAM_SHOW_CHECK::HIDDEN
+                                                                   : PART_PARAM_SHOW_CHECK::NO_VALUE;
+
+        if( state != check->m_ShowState )
+        {
+            check->m_ShowState = state;
+            m_grid->RefreshProperty( it.GetProperty() );
+        }
+    }
+}
+
+
+void SCH_PROPERTIES_PANEL::onGridLeftDown( wxMouseEvent& aEvent )
+{
+    // HitTest() takes window coordinates and allows for scrolling itself; the box extent is
+    // recorded in the same coordinates, as the grid draws in them
+    const wxPoint               pos = aEvent.GetPosition();
+    wxPropertyGridHitTestResult hit = m_grid->HitTest( pos );
+    wxPGProperty*               pgProp = hit.GetProperty();
+    PART_PARAM_SHOW_CHECK*      check = dynamic_cast<PART_PARAM_SHOW_CHECK*>( pgProp );
+
+
+    if( !check || hit.GetColumn() != 0 || hit.GetSplitter() >= 0 || check->m_ShowState == PART_PARAM_SHOW_CHECK::NO_VALUE
+            || pos.x < check->m_BoxLeft || pos.x > check->m_BoxRight )
+    {
+        aEvent.Skip();
+        return;
+    }
+
+    setPartParamShown( pgProp->GetName(), check->m_ShowState != PART_PARAM_SHOW_CHECK::SHOWN );
+}
+
+
+void SCH_PROPERTIES_PANEL::setPartParamShown( const wxString& aName, bool aShow )
+{
+    SELECTION        fallbackSelection;
+    const SELECTION& selection = getSelection( fallbackSelection );
+    SCH_COMMIT       changes( m_frame );
+    SCH_SCREEN*      screen = m_frame->GetScreen();
+
+    for( EDA_ITEM* item : selection )
+    {
+        if( item->Type() != SCH_SYMBOL_T )
+            continue;
+
+        SCH_SYMBOL* symbol = static_cast<SCH_SYMBOL*>( item );
+        SCH_FIELD*  field = fieldForRow( *symbol, m_propMgr.GetProperty( symbol, aName ), aName );
+
+        if( !field || field->GetText().IsEmpty() || field->IsVisible() == aShow )
+            continue;
+
+        changes.Modify( symbol, screen, RECURSE_MODE::NO_RECURSE );
+        SetPartParamFieldShown( *symbol, *field, aShow );
+    }
+
+    if( changes.Empty() )
+        return;
+
+    changes.Push( aShow ? _( "Show Field" ) : _( "Hide Field" ) );
+
+    for( EDA_ITEM* item : selection )
+        m_frame->UpdateItem( item );
+
+    AfterCommit();
 }
 
 
@@ -362,7 +634,62 @@ void SCH_PROPERTIES_PANEL::onEditPinMap()
 
 wxPGProperty* SCH_PROPERTIES_PANEL::createPGProperty( const PROPERTY_BASE* aProperty ) const
 {
-    wxPGProperty* prop = PGPropertyFactory( aProperty, m_frame );
+    if( const PART_PARAM_DEF* param = GetPartParamDef( aProperty ) )
+    {
+        wxPGProperty* prop;
+
+        if( param->m_Choices.empty() )
+        {
+            prop = new PGPROPERTY_PART_PARAM_TEXT();
+        }
+        else
+        {
+            wxPGChoices choices;
+
+            for( const wxString& choice : param->m_Choices )
+                choices.Add( choice );
+
+            prop = new PGPROPERTY_PART_PARAM_CHOICE( choices );
+        }
+
+        prop->SetLabel( wxGetTranslation( aProperty->Name() ) );
+        prop->SetName( aProperty->Name() );
+        prop->SetClientData( const_cast<PROPERTY_BASE*>( aProperty ) );
+        prop->SetHelpString( param->m_Hint.IsEmpty()
+                                     ? _( "Tick the box to show the value on the schematic." )
+                                     : wxString::Format( _( "For example %s.  Tick the box to show the value "
+                                                            "on the schematic." ),
+                                                         param->m_Hint ) );
+
+        if( !param->m_Hint.IsEmpty() )
+            prop->SetAttribute( wxPG_ATTR_HINT, wxString::Format( _( "e.g. %s" ), param->m_Hint ) );
+
+        return prop;
+    }
+
+    wxPGProperty* prop = nullptr;
+
+    // A symbol's fields get a "show on schematic" checkbox; the library information listed with
+    // them (link, description, keywords) is not a field
+    if( aProperty->OwnerHash() == TYPE_HASH( SCH_SYMBOL ) && aProperty->TypeHash() == TYPE_HASH( wxString )
+        && aProperty->Group() == _HKI( "Fields" ) && aProperty->Name() != _HKI( "Library Link" )
+        && aProperty->Name() != _HKI( "Library Description" ) && aProperty->Name() != _HKI( "Keywords" ) )
+    {
+        // The Reference field is listed as "Designator", as EasyEDA and Altium call it.  Only the
+        // label changes: the row, like the field, is still named Reference.
+        const wxString label = aProperty->Name() == _HKI( "Reference" ) ? _( "Designator" )
+                                                                       : wxGetTranslation( aProperty->Name() );
+
+        prop = new PGPROPERTY_FIELD_STRING();
+        prop->SetLabel( label );
+        prop->SetName( aProperty->Name() );
+        prop->SetHelpString( label + wxS( ".  " ) + _( "Tick the box to show the value on the schematic." ) );
+        prop->SetClientData( const_cast<PROPERTY_BASE*>( aProperty ) );
+    }
+    else
+    {
+        prop = PGPropertyFactory( aProperty, m_frame );
+    }
 
     if( auto colorProp = dynamic_cast<PGPROPERTY_COLOR4D*>( prop ) )
     {
@@ -584,6 +911,10 @@ bool SCH_PROPERTIES_PANEL::isKeyEditable( const wxPGProperty* aPGProp ) const
 
     if( prop->Group() == _HKI( "Custom Properties" ) )
         return true;
+
+    // Part parameters are named by their schema
+    if( prop->Group() == PART_PARAMS_GROUP )
+        return false;
 
     if( item->Type() == SCH_SYMBOL_T )
     {

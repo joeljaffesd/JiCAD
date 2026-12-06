@@ -26,6 +26,7 @@
 #include <kiface_base.h>
 #include <kiface_ids.h>
 #include <kiway.h>
+#include <lcsc_part_params.h>
 #include <lib_symbol.h>
 #include <libraries/library_manager.h>
 #include <libraries/library_table.h>
@@ -40,6 +41,7 @@
 #include <string_utils.h>
 
 #include <wx/ffile.h>
+#include <wx/log.h>
 #include <wx/filename.h>
 #include <wx/intl.h>
 #include <wx/regex.h>
@@ -429,6 +431,14 @@ bool ImportJlcPart( SCH_BASE_FRAME* aFrame, const wxString& aPartNumber, LIB_ID&
     symbol->SetFootprintProp( JLC_LIBRARY + wxS( ":" ) + footprintName );
     symbol->SetDatasheetProp( wxString::Format( JLC_DATASHEET_URL, aPartNumber ) );
     setHiddenField( *symbol, wxS( "LCSC" ), aPartNumber );
+
+    // The part's ratings (voltage, tolerance, dielectric, ...) from LCSC, as hidden fields every
+    // placed instance inherits.  Not fatal: placing the part retries the lookup.
+    wxString paramError;
+
+    if( !ApplyLcscPartParams( *symbol, aPartNumber, paramError ) )
+        wxLogTrace( wxS( "KICAD_JLC" ), wxS( "Part parameters for %s: %s" ), aPartNumber, paramError );
+
     placeFields( *symbol );
 
     SYMBOL_LIBRARY_ADAPTER* adapter = PROJECT_SCH::SymbolLibAdapter( &project );
