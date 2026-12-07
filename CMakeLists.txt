@@ -122,10 +122,17 @@ option( KICAD_UPDATE_CHECK
     "Build in update check"
     ON )
 
-cmake_dependent_option( KICAD_BUILD_NATIVE_MODEL_PREVIEW
+# JiCAD: a plain option so it can be turned off on macOS (ad-hoc signed Quick Look extensions re-prompt
+# for sandbox container access after every rebuild)
+if( MINGW )
+    set( _kicad_native_model_preview_default OFF )
+else()
+    set( _kicad_native_model_preview_default ON )
+endif()
+
+option( KICAD_BUILD_NATIVE_MODEL_PREVIEW
     "Build native operating-system 3D model preview components"
-    OFF "MINGW"
-    ON )
+    ${_kicad_native_model_preview_default} )
 
 if( KICAD_BUILD_NATIVE_MODEL_PREVIEW )
     add_compile_definitions( KICAD_NATIVE_MODEL_PREVIEW )
