@@ -25,6 +25,7 @@
 
 class wxButton;
 class wxCommandEvent;
+class wxMouseEvent;
 class SELECTION;
 class SCHEMATIC;
 class SCH_BASE_FRAME;
@@ -103,6 +104,15 @@ protected:
 
     /// @return the single selected SCH_SYMBOL with an effective associated footprint, else nullptr.
     SCH_SYMBOL* getSinglePinMappedSymbol();
+
+    /// Refresh the "show on schematic" checkboxes of the part parameter rows from \a aSelection.
+    void updatePartParamChecks( const SELECTION& aSelection );
+
+    /// Toggle a part parameter's checkbox when it is clicked.
+    void onGridLeftDown( wxMouseEvent& aEvent );
+
+    /// Show or hide part parameter \a aName on every selected symbol that has a value for it.
+    void setPartParamShown( const wxString& aName, bool aShow );
 
 protected:
     SCH_BASE_FRAME*     m_frame;

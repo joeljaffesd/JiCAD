@@ -32,6 +32,7 @@
 #include <core/mirror.h>
 #include "lib_symbol.h"
 #include <pin_map.h>
+#include <part_parameters.h>
 #include <sch_shape.h>
 #include <pgm_base.h>
 #include <sim/sim_model.h>
@@ -743,11 +744,17 @@ std::vector<PROPERTY_BASE*> SCH_SYMBOL::GetDynamicProperties( const SCH_SHEET_PA
         props.push_back( getOrCreate( name, std::make_unique<SCH_SYMBOL_FIELD_PROPERTY>( name ) ) );
     }
 
+    // Fields holding part parameters are listed in their own group below
+    const PART_CLASS_DEF* partClass = ClassifyPart( *this );
+
     std::vector<const SCH_FIELD*> userFields;
 
     for( const SCH_FIELD& field : GetFields() )
     {
         if( field.IsMandatory() || field.IsPrivate() )
+            continue;
+
+        if( partClass && IsPartParamFieldName( *partClass, field.GetName() ) )
             continue;
 
         userFields.push_back( &field );
@@ -763,6 +770,19 @@ std::vector<PROPERTY_BASE*> SCH_SYMBOL::GetDynamicProperties( const SCH_SHEET_PA
     {
         const wxString& name = field->GetUntranslatedName();
         props.push_back( getOrCreate( name, std::make_unique<SCH_SYMBOL_FIELD_PROPERTY>( name ) ) );
+    }
+
+    if( partClass )
+    {
+        props.push_back( getOrCreate( wxS( "PartParam:" ) + PartTypePropertyName(), CreatePartTypeProperty() ) );
+
+        for( const PART_PARAM_DEF* param : ApplicablePartParams( *this, *partClass ) )
+        {
+            // One property per definition: the same name can mean different things in two part
+            // types, or in one (a capacitor's dielectric is a ceramic class or a film)
+            const wxString key = wxString::Format( wxS( "PartParam:%p" ), static_cast<const void*>( param ) );
+            props.push_back( getOrCreate( key, CreatePartParamProperty( *param ) ) );
+        }
     }
 
     for( PROPERTY_BASE* prop : GetCustomPropertiesAsInspectables() )

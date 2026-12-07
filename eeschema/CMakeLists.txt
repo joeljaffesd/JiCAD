@@ -213,6 +213,7 @@ set( EESCHEMA_DLGS
     remote_symbol_import_job.cpp
     remote_symbol_import_utils.cpp
     jlc_part_import.cpp
+    lcsc_part_params.cpp
     dialogs/panel_bom_presets.cpp
     dialogs/panel_bom_presets_base.cpp
     dialogs/panel_eeschema_color_settings.cpp
@@ -467,6 +468,7 @@ set( EESCHEMA_SRCS
     lib_symbol.cpp
     menubar.cpp
     net_navigator.cpp
+    part_parameters.cpp
     picksymbol.cpp
     pin_layout_cache.cpp
     pin_type.cpp

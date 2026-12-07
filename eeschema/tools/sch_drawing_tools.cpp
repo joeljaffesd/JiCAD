@@ -38,6 +38,7 @@
 #include <tool/arc_draw_behavior.h>
 #include <tools/rule_area_create_helper.h>
 #include <gal/graphics_abstraction_layer.h>
+#include <lcsc_part_params.h>
 #include <sch_actions.h>
 #include <sch_tool_utils.h>
 #include <sch_edit_frame.h>
@@ -454,6 +455,11 @@ int SCH_DRAWING_TOOLS::PlaceSymbol( const TOOL_EVENT& aEvent )
 
                 symbol = new SCH_SYMBOL( *libSymbol, &m_frame->GetCurrentSheet(), sel, cursorPos,
                                          &m_frame->Schematic() );
+
+                // Parts with an LCSC number get their ratings filled in, if their library symbol
+                // doesn't already carry them
+                FillMissingLcscPartParams( *symbol );
+
                 addSymbol( symbol );
                 annotate();
 
