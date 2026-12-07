@@ -1222,8 +1222,13 @@ void PCB_IO_EASYEDA_PARSER::ParseToBoardItemContainer(
                 }
             }
 
+            // EasyEDA writes -393.7 (-100 mm) to mean "no override". Applying it literally removes
+            // the pad's paste aperture.
             wxString pasteExp = arr[17];
-            if( !pasteExp.IsEmpty() )
+            double   pasteRaw = 0.0;
+            bool     pasteIsDefault = pasteExp.ToCDouble( &pasteRaw ) && pasteRaw < -393.0 && pasteRaw > -394.0;
+
+            if( !pasteExp.IsEmpty() && !pasteIsDefault )
             {
                 double pasteExpansion = ConvertSize( pasteExp );
                 pad->SetLocalSolderPasteMargin( pasteExpansion );
